@@ -6,3 +6,6 @@ This project is still in development, the first version will be IRCraft v0.8
 
 Thank you!
 IRcraft developement team.
+
+Having troubles?
+Send email to info.IRcraft@gmail.com
