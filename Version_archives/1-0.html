@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>IRCraft - v1.0 Release</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body, html { width: 100%; height: 100%; overflow: hidden; font-family: monospace; user-select: none; }
+
+    /* Crosshair */
+    #crosshair {
+      position: absolute; top: 50%; left: 50%;
+      width: 16px; height: 16px; transform: translate(-50%, -50%);
+      pointer-events: none; z-index: 10; display: none;
+    }
+    #crosshair::before, #crosshair::after { content: ''; position: absolute; background: white; opacity: 0.8; }
+    #crosshair::before { top: 7px; left: 0; width: 16px; height: 2px; }
+    #crosshair::after { top: 0; left: 7px; width: 2px; height: 16px; }
+
+    #hud {
+      position: absolute; top: 15px; left: 15px;
+      color: #fff; background: rgba(0, 0, 0, 0.6);
+      padding: 12px; border-radius: 4px; font-size: 13px;
+      line-height: 1.5; pointer-events: none; z-index: 10; display: none;
+    }
+    #time-display { color: #55ff55; font-weight: bold; }
+
+    /* Launcher & Menu Overlays */
+    .screen {
+      position: absolute; width: 100%; height: 100%;
+      background: rgba(18, 18, 18, 0.95);
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      color: white; z-index: 100;
+    }
+    .btn {
+      width: 320px; padding: 12px; margin: 8px 0;
+      background: #444; border: 2px solid #888; color: white;
+      font-family: monospace; font-size: 16px; cursor: pointer; text-align: center;
+    }
+    .btn:hover { background: #666; border-color: #fff; }
+    .btn-danger { border-color: #ff4444; }
+    .btn-danger:hover { background: #aa2222; }
+
+    /* Hotbar */
+    #hotbar {
+      position: absolute; bottom: 15px; left: 50%;
+      transform: translateX(-50%); display: none;
+      gap: 3px; background: rgba(0,0,0,0.6); padding: 4px; border-radius: 6px; z-index: 10;
+    }
+    .slot {
+      width: 40px; height: 40px; border: 2px solid #555;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      font-size: 9px; position: relative; color: white;
+    }
+    .slot.active { border-color: white; background: rgba(255,255,255,0.2); }
+    .slot-key { position: absolute; top: 2px; left: 2px; font-size: 8px; opacity: 0.6; }
+
+    /* Console */
+    #console-box {
+      position: absolute; bottom: 70px; left: 50%;
+      transform: translateX(-50%); width: 450px; display: none; z-index: 30;
+    }
+    #cmd-input {
+      width: 100%; padding: 8px; background: rgba(0, 0, 0, 0.85);
+      border: 2px solid #555; color: #fff; font-family: monospace; outline: none;
+    }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
+</head>
+<body>
+
+  <!-- UI & In-game Displays -->
+  <div id="crosshair"></div>
+  <div id="hud">
+    <b>IRCraft v1.0</b> | <span id="time-display">Day</span><br>
+    Pos: <span id="pos">0, 0, 0</span> | World Blocks: <span id="block-count">0</span><br>
+    Mode: <span id="mode-display">Survival</span> | Cheats: <span id="cheats-display">Enabled</span><br>
+    Double Space: Fly | [/] Console
+  </div>
+
+  <div id="console-box">
+    <input type="text" id="cmd-input" placeholder="Commands (/tp, /fly, /help)..." autocomplete="off" />
+  </div>
+  <div id="hotbar"></div>
+
+  <!-- LAUNCHER SCREENS -->
+  <!-- 1. Main Launcher -->
+  <div id="main-menu" class="screen">
+    <h1 style="font-size: 40px; margin-bottom: 24px;">⛏️ IRCraft v1.0</h1>
+    <div class="btn" onclick="openMenu('singleplayer-menu')">Singleplayer</div>
+    <div class="btn" onclick="alert('Hehe... Still developing in it!')">Multiplayer</div>
+  </div>
+
+  <!-- 2. Singleplayer World Select -->
+  <div id="singleplayer-menu" class="screen" style="display:none;">
+    <h2>Singleplayer Worlds</h2>
+    <div id="worlds-list" style="margin: 15px 0;"></div>
+    <div class="btn" onclick="openMenu('create-world-menu')">Create New World</div>
+    <div class="btn" onclick="openMenu('main-menu')">Back</div>
+  </div>
+
+  <!-- 3. Create World Config -->
+  <div id="create-world-menu" class="screen" style="display:none;">
+    <h2>Create World</h2>
+    <input id="world-name" type="text" placeholder="World Name" value="New World" style="padding:8px; width:320px; margin:8px;" />
+    
+    <div class="btn" id="btn-world-type" onclick="cycleWorldType()">World Type: Normal</div>
+    <div class="btn" id="btn-mode" onclick="toggleOption('survival')">Game Mode: Survival</div>
+    <div class="btn" id="btn-cheats" onclick="toggleOption('cheats')">Cheats: ON</div>
+    <div class="btn" id="btn-gravity" onclick="toggleOption('gravity')">Gravity: ON</div>
+
+    <div class="btn" style="border-color:#55ff55;" onclick="createAndLaunchWorld()">Create & Play</div>
+    <div class="btn" onclick="openMenu('singleplayer-menu')">Cancel</div>
+  </div>
+
+  <!-- 4. Manage World Menu -->
+  <div id="manage-world-menu" class="screen" style="display:none;">
+    <h2 id="manage-title">Manage World</h2>
+    <div class="btn" onclick="launchCurrentWorld()">Play Selected World</div>
+    <div class="btn" onclick="exportWorldJSON()">Export World as JSON</div>
+    <div class="btn btn-danger" onclick="deleteCurrentWorld()">Delete World</div>
+    <div class="btn" onclick="openMenu('singleplayer-menu')">Back</div>
+  </div>
+
+  <script>
+    // --- APP & STORAGE STATE ---
+    let worlds = JSON.parse(localStorage.getItem('ircraft_worlds') || '[]');
+    let currentWorld = null;
+
+    let worldConfig = {
+      type: 'Normal', // 'SuperFlat', 'Normal', 'Crazy'
+      survival: true,
+      cheats: true,
+      gravity: true
+    };
+
+    function saveWorlds() {
+      localStorage.setItem('ircraft_worlds', JSON.stringify(worlds));
+    }
+
+    function openMenu(menuId) {
+      document.querySelectorAll('.screen').forEach(s => s.style.display = 'none');
+      document.getElementById(menuId).style.display = 'flex';
+      if (menuId === 'singleplayer-menu') renderWorldsList();
+    }
+
+    function cycleWorldType() {
+      const types = ['Normal', 'SuperFlat', 'Crazy'];
+      let idx = (types.indexOf(worldConfig.type) + 1) % types.length;
+      worldConfig.type = types[idx];
+      document.getElementById('btn-world-type').innerText = `World Type: ${worldConfig.type} ${worldConfig.type === 'Crazy' ? '(512 Limit!)' : ''}`;
+    }
+
+    function toggleOption(opt) {
+      worldConfig[opt] = !worldConfig[opt];
+      if (opt === 'survival') document.getElementById('btn-mode').innerText = `Game Mode: ${worldConfig.survival ? 'Survival' : 'Creative'}`;
+      if (opt === 'cheats') document.getElementById('btn-cheats').innerText = `Cheats: ${worldConfig.cheats ? 'ON' : 'OFF'}`;
+      if (opt === 'gravity') document.getElementById('btn-gravity').innerText = `Gravity: ${worldConfig.gravity ? 'ON' : 'OFF'}`;
+    }
+
+    function renderWorldsList() {
+      const listEl = document.getElementById('worlds-list');
+      listEl.innerHTML = '';
+      if (worlds.length === 0) {
+        listEl.innerHTML = '<p style="color:#888;">No worlds found. Create one!</p>';
+        return;
+      }
+      worlds.forEach((w, idx) => {
+        const row = document.createElement('div');
+        row.className = 'btn';
+        row.innerText = `${w.name} (${w.type} | ${w.survival ? 'Survival' : 'Creative'})`;
+        row.onclick = () => {
+          currentWorld = w;
+          document.getElementById('manage-title').innerText = `Manage: ${w.name}`;
+          openMenu('manage-world-menu');
+        };
+        listEl.appendChild(row);
+      });
+    }
+
+    function createAndLaunchWorld() {
+      const name = document.getElementById('world-name').value || 'World ' + (worlds.length + 1);
+      const newWorld = {
+        id: Date.now(),
+        name: name,
+        type: worldConfig.type,
+        survival: worldConfig.survival,
+        cheats: worldConfig.cheats,
+        gravity: worldConfig.gravity,
+        blocksData: [] // Save modifications
+      };
+      worlds.push(newWorld);
+      saveWorlds();
+      currentWorld = newWorld;
+      launchCurrentWorld();
+    }
+
+    function deleteCurrentWorld() {
+      worlds = worlds.filter(w => w.id !== currentWorld.id);
+      saveWorlds();
+      openMenu('singleplayer-menu');
+    }
+
+    function exportWorldJSON() {
+      // Export current map status
+      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(currentWorld, null, 2));
+      const downloadAnchor = document.createElement('a');
+      downloadAnchor.setAttribute("href", dataStr);
+      downloadAnchor.setAttribute("download", `${currentWorld.name}_backup.json`);
+      document.body.appendChild(downloadAnchor);
+      downloadAnchor.click();
+      downloadAnchor.remove();
+    }
+
+    // --- 3D ENGINE CORE ---
+    const blockTypes = [
+      { id: 1, name: 'Grass', color: 0x5b8c32 },
+      { id: 2, name: 'Dirt', color: 0x866043 },
+      { id: 3, name: 'Stone', color: 0x7a7a7a },
+      { id: 4, name: 'Bedrock', color: 0x222222, unbreakable: true },
+      { id: 5, name: 'Wood', color: 0x6b4423 },
+      { id: 6, name: 'Leaves', color: 0x387324, transparent: true, opacity: 0.8 },
+      { id: 7, name: 'Water', color: 0x2244aa, transparent: true, opacity: 0.6 },
+      { id: 8, name: 'Torch', color: 0xffaa00 },
+      { id: 9, name: 'Chest', color: 0xaa7722 },
+      { id: 10, name: 'Door', color: 0x885522 },
+      { id: 11, name: 'Bed', color: 0xdd2222 },
+      { id: 12, name: 'Planks', color: 0xb8945f }
+    ];
+
+    let selectedSlot = 0;
+    const hotbarEl = document.getElementById('hotbar');
+    blockTypes.forEach((b, i) => {
+      const slot = document.createElement('div');
+      slot.className = `slot ${i === 0 ? 'active' : ''}`;
+      slot.innerHTML = `<span class="slot-key">${(i+1)%10}</span><div style="width:14px;height:14px;background:#${b.color.toString(16)}"></div>${b.name.slice(0,3)}`;
+      hotbarEl.appendChild(slot);
+    });
+
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const materialsCache = blockTypes.map(b => new THREE.MeshLambertMaterial({
+      color: b.color, transparent: !!b.transparent, opacity: b.opacity || 1.0
+    }));
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x82b2e8);
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 500);
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+    const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+    sun.position.set(50, 100, 50);
+    scene.add(sun);
+
+    const controls = new THREE.PointerLockControls(camera, document.body);
+    let blocks = [];
+    let mobs = [];
+
+    function launchCurrentWorld() {
+      // Hide all menus
+      document.querySelectorAll('.screen').forEach(s => s.style.display = 'none');
+      document.getElementById('hud').style.display = 'block';
+      document.getElementById('crosshair').style.display = 'block';
+      document.getElementById('hotbar').style.display = 'flex';
+      
+      document.getElementById('mode-display').innerText = currentWorld.survival ? 'Survival' : 'Creative';
+      document.getElementById('cheats-display').innerText = currentWorld.cheats ? 'Enabled' : 'Disabled';
+
+      buildWorldTerrain(currentWorld);
+      controls.lock();
+    }
+
+    function addBlock(x, y, z, typeIndex) {
+      const limit = currentWorld.type === 'Crazy' ? 512 : 64;
+      if (y > limit) return null;
+      const mesh = new THREE.Mesh(boxGeo, materialsCache[typeIndex]);
+      mesh.position.set(x, y, z);
+      mesh.userData = { typeIndex: typeIndex };
+      scene.add(mesh);
+      blocks.push(mesh);
+      return mesh;
+    }
+
+    // Creature Spawner (Sheep, Chicken, Zombie, Skeleton)
+    function spawnMob(x, y, z, mobType) {
+      const mobGroup = new THREE.Group();
+      let color = 0xffffff;
+      if (mobType === 'chicken') color = 0xeeeeee;
+      if (mobType === 'zombie') color = 0x22aa44;
+      if (mobType === 'skeleton') color = 0xcccccc;
+
+      const bodyGeo = new THREE.BoxGeometry(0.8, 1.2, 0.8);
+      const bodyMat = new THREE.MeshLambertMaterial({ color: color });
+      const mesh = new THREE.Mesh(bodyGeo, bodyMat);
+      mobGroup.add(mesh);
+
+      mobGroup.position.set(x, y + 1, z);
+      scene.add(mobGroup);
+      mobs.push({ group: mobGroup, type: mobType });
+    }
+
+    // Terrain Builder by World Types
+    function buildWorldTerrain(world) {
+      // Clear old
+      blocks.forEach(b => scene.remove(b));
+      blocks = [];
+      mobs.forEach(m => scene.remove(m.group));
+      mobs = [];
+
+      const isCrazy = world.type === 'Crazy';
+      const isFlat = world.type === 'SuperFlat';
+      const RADIUS = isCrazy ? 20 : 16;
+      const BASE_Y = isCrazy ? 128 : 20;
+
+      for (let x = -RADIUS; x < RADIUS; x++) {
+        for (let z = -RADIUS; z < RADIUS; z++) {
+          let groundY = BASE_Y;
+
+          if (isFlat) {
+            groundY = 4;
+            addBlock(x, 1, z, 3); // Bedrock
+            addBlock(x, 2, z, 1); // Dirt
+            addBlock(x, 3, z, 1); // Dirt
+            addBlock(x, groundY, z, 0); // Grass
+          } else {
+            const scale = isCrazy ? 0.08 : 0.2;
+            const amp = isCrazy ? 25 : 3;
+            groundY = Math.floor(BASE_Y + Math.sin(x * scale) * Math.cos(z * scale) * amp);
+
+            addBlock(x, 1, z, 3); // Bedrock
+            for (let y = 2; y <= groundY - 3; y++) addBlock(x, y, z, 2); // Stone
+            for (let y = groundY - 2; y < groundY; y++) addBlock(x, y, z, 1); // Dirt
+            
+            // Ocean / Water levels
+            if (groundY < BASE_Y - 1) {
+              addBlock(x, groundY, z, 1);
+              addBlock(x, BASE_Y, z, 6); // Water Block
+            } else {
+              addBlock(x, groundY, z, 0); // Grass
+            }
+          }
+
+          // Spawning Animals & Mobs
+          if (Math.random() < 0.008) {
+            spawnMob(x, groundY + 1, z, Math.random() < 0.5 ? 'sheep' : 'chicken');
+          }
+          if (world.survival && Math.random() < 0.006) {
+            spawnMob(x, groundY + 1, z, Math.random() < 0.5 ? 'zombie' : 'skeleton');
+          }
+        }
+      }
+
+      document.getElementById('block-count').innerText = blocks.length;
+      camera.position.set(0, BASE_Y + 10, 0);
+    }
+
+    // --- INPUTS & CONTROLS ---
+    const keys = {};
+    let isFlying = false;
+    let lastSpaceTime = 0;
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'Slash' && controls.isLocked && currentWorld.cheats) {
+        e.preventDefault();
+        controls.unlock();
+        document.getElementById('console-box').style.display = 'block';
+        const input = document.getElementById('cmd-input');
+        input.value = '/';
+        input.focus();
+        return;
+      }
+      keys[e.code] = true;
+
+      // Double Space for Flight
+      if (e.code === 'Space' && !currentWorld.survival) {
+        let now = performance.now();
+        if (now - lastSpaceTime < 300) isFlying = !isFlying;
+        lastSpaceTime = now;
+      }
+
+      // Hotbar Slot
+      if (e.code.startsWith('Digit')) {
+        let num = parseInt(e.code.replace('Digit', ''));
+        selectedSlot = num === 0 ? 9 : num - 1;
+        document.querySelectorAll('.slot').forEach((el, idx) => {
+          el.className = `slot ${idx === selectedSlot ? 'active' : ''}`;
+        });
+      }
+    });
+    document.addEventListener('keyup', (e) => keys[e.code] = false);
+
+    // Command handling
+    document.getElementById('cmd-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const txt = e.target.value.trim();
+        e.target.value = '';
+        document.getElementById('console-box').style.display = 'none';
+        controls.lock();
+
+        if (txt.startsWith('/tp')) {
+          const parts = txt.split(' ');
+          camera.position.set(parseFloat(parts[1]), parseFloat(parts[2]), parseFloat(parts[3]));
+        } else if (txt === '/fly') {
+          isFlying = !isFlying;
+        }
+      }
+    });
+
+    // Mining / Placing
+    const raycaster = new THREE.Raycaster();
+    const mouseCenter = new THREE.Vector2(0, 0);
+
+    window.addEventListener('mousedown', (e) => {
+      if (!controls.isLocked) return;
+      raycaster.setFromCamera(mouseCenter, camera);
+      const hits = raycaster.intersectObjects(blocks);
+
+      if (hits.length > 0 && hits[0].distance < 6) {
+        if (e.button === 0) {
+          const b = hits[0].object;
+          if (!blockTypes[b.userData.typeIndex].unbreakable) {
+            scene.remove(b);
+            blocks.splice(blocks.indexOf(b), 1);
+            document.getElementById('block-count').innerText = blocks.length;
+          }
+        } else if (e.button === 2) {
+          const p = hits[0].point.clone().add(hits[0].face.normal.clone().multiplyScalar(0.5)).floor().addScalar(0.5);
+          addBlock(p.x, p.y, p.z, selectedSlot);
+          document.getElementById('block-count').innerText = blocks.length;
+        }
+      }
+    });
+    window.addEventListener('contextmenu', e => e.preventDefault());
+
+    // --- GAME LOOP & DAY/NIGHT (10 Mins per Day) ---
+    let velocityY = 0;
+    let dayTime = 0; // 0 to 1
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      if (controls.isLocked) {
+        // Day/Night Cycle (Full cycle = 600 seconds = 10 mins)
+        dayTime += 0.0001;
+        const sunAngle = dayTime * Math.PI * 2;
+        sun.position.set(Math.cos(sunAngle) * 100, Math.sin(sunAngle) * 100, 50);
+        
+        // Sky color cycle
+        const isDay = Math.sin(sunAngle) > 0;
+        document.getElementById('time-display').innerText = isDay ? "☀️ Day" : "🌙 Night";
+        ambientLight.intensity = isDay ? 0.6 : 0.15;
+        scene.background.set(isDay ? 0x82b2e8 : 0x050510);
+
+        // Movement
+        const speed = isFlying ? 0.2 : 0.09;
+        if (keys['KeyW']) controls.moveForward(speed);
+        if (keys['KeyS']) controls.moveForward(-speed);
+        if (keys['KeyA']) controls.moveRight(-speed);
+        if (keys['KeyD']) controls.moveRight(speed);
+
+        // Physics
+        if (isFlying) {
+          if (keys['Space']) camera.position.y += 0.15;
+          if (keys['ShiftLeft']) camera.position.y -= 0.15;
+          velocityY = 0;
+        } else if (currentWorld && currentWorld.gravity) {
+          velocityY -= 0.015;
+          camera.position.y += velocityY;
+
+          // Ground Raycast
+          const downRay = new THREE.Raycaster(camera.position, new THREE.Vector3(0, -1, 0), 0, 1.6);
+          const hits = downRay.intersectObjects(blocks);
+          if (hits.length > 0) {
+            camera.position.y = hits[0].point.y + 1.6;
+            velocityY = 0;
+            if (keys['Space']) velocityY = 0.23;
+          }
+        }
+
+        // Void Respawn
+        if (camera.position.y < 0) {
+          camera.position.set(0, (currentWorld.type === 'Crazy' ? 140 : 35), 0);
+          velocityY = 0;
+        }
+
+        document.getElementById('pos').innerText = 
+          `${Math.round(camera.position.x)}, ${Math.round(camera.position.y)}, ${Math.round(camera.position.z)}`;
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+  </script>
+</body>
+</html>
