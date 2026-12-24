@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>IRCraft - Beta v0.8</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body, html { width: 100%; height: 100%; overflow: hidden; font-family: monospace; }
+    
+    /* Crosshair */
+    #crosshair {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 16px;
+      height: 16px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 10;
+    }
+    #crosshair::before, #crosshair::after {
+      content: '';
+      position: absolute;
+      background: white;
+      opacity: 0.8;
+    }
+    #crosshair::before { top: 7px; left: 0; width: 16px; height: 2px; }
+    #crosshair::after { top: 0; left: 7px; width: 2px; height: 16px; }
+
+    /* UI Overlay */
+    #ui {
+      position: absolute;
+      top: 15px;
+      left: 15px;
+      color: #fff;
+      background: rgba(0, 0, 0, 0.6);
+      padding: 12px;
+      border-radius: 4px;
+      font-size: 14px;
+      line-height: 1.5;
+      user-select: none;
+      pointer-events: none;
+    }
+    #blocker {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      background: rgba(0,0,0,0.5);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      color: white;
+      cursor: pointer;
+    }
+    h1 { margin-bottom: 8px; }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
+</head>
+<body>
+
+  <div id="crosshair"></div>
+  
+  <div id="ui">
+    <b>IRCraft Beta v0.8</b><br>
+    FPS: <span id="fps">0</span> | Blocks: <span id="block-count">0</span><br>
+    L-Click: Destroy | R-Click: Place<br>
+    WASD: Move | Space: Jump
+  </div>
+
+  <div id="blocker">
+    <h1>IRCraft (Beta v0.8)</h1>
+    <p>Click anywhere to Play</p>
+  </div>
+
+  <script>
+    // --- 1. Scene & Setup ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x80a0e0);
+    scene.fog = new THREE.FogExp2(0x80a0e0, 0.035);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    const ambientLight = new THREE.AmbientLight(0xcccccc, 0.7);
+    scene.add(ambientLight);
+    const sunLight = new THREE.DirectionalLight(0xffffff, 0.6);
+    sunLight.position.set(20, 40, 20);
+    scene.add(sunLight);
+
+    // --- 2. Materials & Block Definition ---
+    const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
+    const materials = {
+      grass: new THREE.MeshLambertMaterial({ color: 0x5b8c32 }),
+      dirt: new THREE.MeshLambertMaterial({ color: 0x866043 }),
+      stone: new THREE.MeshLambertMaterial({ color: 0x7a7a7a })
+    };
+
+    // Selection Box Helper
+    const outlineGeo = new THREE.EdgesGeometry(boxGeometry);
+    const outlineMat = new THREE.LineBasicMaterial({ color: 0x000000, linewidth: 2 });
+    const wireframeBox = new THREE.LineSegments(outlineGeo, outlineMat);
+    wireframeBox.visible = false;
+    scene.add(wireframeBox);
+
+    // --- 3. Finite World Generation ---
+    const WORLD_SIZE = 16;
+    const blocks = [];
+
+    function addBlock(x, y, z, material) {
+      const block = new THREE.Mesh(boxGeometry, material);
+      block.position.set(x, y, z);
+      scene.add(block);
+      blocks.push(block);
+      return block;
+    }
+
+    function removeBlock(object) {
+      scene.remove(object);
+      const index = blocks.indexOf(object);
+      if (index > -1) blocks.splice(index, 1);
+    }
+
+    // Simple height generation
+    for (let x = -WORLD_SIZE / 2; x < WORLD_SIZE / 2; x++) {
+      for (let z = -WORLD_SIZE / 2; z < WORLD_SIZE / 2; z++) {
+        const height = Math.floor(Math.sin(x * 0.3) * Math.cos(z * 0.3) * 1.5);
+        addBlock(x, height, z, materials.grass);
+        addBlock(x, height - 1, z, materials.dirt);
+        addBlock(x, height - 2, z, materials.stone);
+      }
+    }
+    document.getElementById('block-count').innerText = blocks.length;
+
+    // --- 4. Controls & Input ---
+    const controls = new THREE.PointerLockControls(camera, document.body);
+    const blocker = document.getElementById('blocker');
+
+    blocker.addEventListener('click', () => controls.lock());
+    controls.addEventListener('lock', () => blocker.style.display = 'none');
+    controls.addEventListener('unlock', () => blocker.style.display = 'flex');
+
+    const keys = {};
+    document.addEventListener('keydown', (e) => keys[e.code] = true);
+    document.addEventListener('keyup', (e) => keys[e.code] = false);
+
+    // --- 5. Interaction (Left / Right Click) ---
+    const raycaster = new THREE.Raycaster();
+    const mouseCenter = new THREE.Vector2(0, 0);
+
+    window.addEventListener('mousedown', (e) => {
+      if (!controls.isLocked) return;
+
+      raycaster.setFromCamera(mouseCenter, camera);
+      const intersects = raycaster.intersectObjects(blocks);
+
+      if (intersects.length > 0 && intersects[0].distance < 5) {
+        const hit = intersects[0];
+
+        // Left Click -> Destroy
+        if (e.button === 0) {
+          removeBlock(hit.object);
+          document.getElementById('block-count').innerText = blocks.length;
+        } 
+        // Right Click -> Place
+        else if (e.button === 2) {
+          const placePos = hit.point.clone().add(hit.face.normal.clone().multiplyScalar(0.5)).floor().addScalar(0.5);
+          
+          // Prevent placing inside player body
+          const pPos = camera.position;
+          if (Math.abs(placePos.x - pPos.x) > 0.6 || Math.abs(placePos.z - pPos.z) > 0.6 || Math.abs(placePos.y - (pPos.y - 1)) > 0.8) {
+            addBlock(placePos.x, placePos.y, placePos.z, materials.dirt);
+            document.getElementById('block-count').innerText = blocks.length;
+          }
+        }
+      }
+    });
+
+    // Disable context menu for right click
+    window.addEventListener('contextmenu', e => e.preventDefault());
+
+    // --- 6. Physics & Game Loop ---
+    let velocityY = 0;
+    const gravity = -0.015;
+    let isGrounded = false;
+    camera.position.set(0, 5, 0);
+
+    let lastTime = performance.now();
+    let frameCount = 0;
+    let fpsTimer = 0;
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+
+      // FPS Counter
+      frameCount++;
+      if (now - fpsTimer >= 1000) {
+        document.getElementById('fps').innerText = frameCount;
+        frameCount = 0;
+        fpsTimer = now;
+      }
+
+      if (controls.isLocked) {
+        // Movement
+        const speed = 0.08;
+        if (keys['KeyW']) controls.moveForward(speed);
+        if (keys['KeyS']) controls.moveForward(-speed);
+        if (keys['KeyA']) controls.moveRight(-speed);
+        if (keys['KeyD']) controls.moveRight(speed);
+
+        // Jump & Gravity
+        if (keys['Space'] && isGrounded) {
+          velocityY = 0.22;
+          isGrounded = false;
+        }
+        
+        velocityY += gravity;
+        camera.position.y += velocityY;
+
+        // Ground check (Ray down)
+        const downRay = new THREE.Raycaster(camera.position, new THREE.Vector3(0, -1, 0), 0, 1.6);
+        const hits = downRay.intersectObjects(blocks);
+
+        if (hits.length > 0) {
+          camera.position.y = hits[0].point.y + 1.6;
+          velocityY = 0;
+          isGrounded = true;
+        } else {
+          isGrounded = false;
+        }
+
+        // Void Respawn
+        if (camera.position.y < -20) {
+          camera.position.set(0, 5, 0);
+          velocityY = 0;
+        }
+
+        // Update Target Box Outline
+        raycaster.setFromCamera(mouseCenter, camera);
+        const targetIntersects = raycaster.intersectObjects(blocks);
+        if (targetIntersects.length > 0 && targetIntersects[0].distance < 5) {
+          wireframeBox.position.copy(targetIntersects[0].object.position);
+          wireframeBox.visible = true;
+        } else {
+          wireframeBox.visible = false;
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate(performance.now());
+  </script>
+</body>
+</html>
