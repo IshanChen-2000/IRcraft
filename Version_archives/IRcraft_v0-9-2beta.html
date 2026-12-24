@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>IRCraft - Beta v0.9.2</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body, html { width: 100%; height: 100%; overflow: hidden; font-family: monospace; }
+
+    #crosshair {
+      position: absolute; top: 50%; left: 50%;
+      width: 16px; height: 16px;
+      transform: translate(-50%, -50%);
+      pointer-events: none; z-index: 10;
+    }
+    #crosshair::before, #crosshair::after {
+      content: ''; position: absolute; background: white; opacity: 0.8;
+    }
+    #crosshair::before { top: 7px; left: 0; width: 16px; height: 2px; }
+    #crosshair::after { top: 0; left: 7px; width: 2px; height: 16px; }
+
+    #ui {
+      position: absolute; top: 15px; left: 15px;
+      color: #fff; background: rgba(0, 0, 0, 0.6);
+      padding: 12px; border-radius: 4px; font-size: 13px;
+      line-height: 1.5; pointer-events: none; z-index: 10;
+    }
+    #fly-tag { color: #ffff55; font-weight: bold; display: none; }
+
+    /* Command Console */
+    #console-box {
+      position: absolute; bottom: 80px; left: 50%;
+      transform: translateX(-50%);
+      width: 450px; display: none; z-index: 30;
+    }
+    #cmd-input {
+      width: 100%; padding: 8px 12px; background: rgba(0, 0, 0, 0.8);
+      border: 2px solid #555; color: #fff; font-family: monospace;
+      font-size: 14px; outline: none; border-radius: 4px;
+    }
+    #cmd-input:focus { border-color: #55ff55; }
+    #cmd-feedback {
+      color: #ffff55; font-size: 12px; margin-top: 4px; text-shadow: 1px 1px 2px #000;
+    }
+
+    /* Hotbar */
+    #hotbar {
+      position: absolute; bottom: 20px; left: 50%;
+      transform: translateX(-50%);
+      display: flex; gap: 4px; background: rgba(0,0,0,0.5);
+      padding: 5px; border-radius: 6px; z-index: 10;
+    }
+    .slot {
+      width: 44px; height: 44px; border: 2px solid #555;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      color: white; font-size: 10px; font-weight: bold; position: relative;
+    }
+    .slot.active { border-color: #ffffff; background: rgba(255,255,255,0.2); }
+    .slot-key { position: absolute; top: 2px; left: 4px; font-size: 9px; opacity: 0.6; }
+
+    #blocker {
+      position: absolute; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.6);
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      color: white; cursor: pointer; z-index: 20;
+    }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
+</head>
+<body>
+
+  <div id="crosshair"></div>
+  
+  <div id="ui">
+    <b>IRCraft Beta v0.9.2</b> <span id="fly-tag">[FLYING]</span><br>
+    Pos: <span id="pos">0, 0, 0</span> | Blocks: <span id="block-count">0</span><br>
+    Press <b>[/]</b> or <b>[Enter]</b> for Commands (/tp, /fly)<br>
+    Double Space: Toggle Fly | Shift: Fly Down
+  </div>
+
+  <div id="console-box">
+    <input type="text" id="cmd-input" placeholder="Type a command (/tp x y z, /fly, /help)..." autocomplete="off" />
+    <div id="cmd-feedback"></div>
+  </div>
+
+  <div id="hotbar"></div>
+
+  <div id="blocker">
+    <h1 style="margin-bottom:10px;">IRCraft Beta v0.9.2</h1>
+    <p>⚡ Generating LAAAARGE World...</p>
+    <p style="margin-top:10px; color:#aaa;">Click Anywhere to Play</p>
+  </div>
+
+  <script>
+    // --- 1. Materials Registry ---
+    const blockTypes = [
+      { id: 1, name: 'Grass', color: 0x5b8c32 },
+      { id: 2, name: 'Dirt', color: 0x866043 },
+      { id: 3, name: 'Stone', color: 0x7a7a7a },
+      { id: 4, name: 'Bedrock', color: 0x222222, unbreakable: true },
+      { id: 5, name: 'Wood', color: 0x6b4423 },
+      { id: 6, name: 'Leaves', color: 0x387324, transparent: true, opacity: 0.85 },
+      { id: 7, name: 'Planks', color: 0xb8945f },
+      { id: 8, name: 'Glass', color: 0xcee5e5, transparent: true, opacity: 0.4 },
+      { id: 9, name: 'Bricks', color: 0x9b4b3e },
+      { id: 10, name: 'Sand', color: 0xdbcc88 }
+    ];
+
+    let selectedSlot = 0;
+    const hotbarEl = document.getElementById('hotbar');
+    blockTypes.forEach((b, i) => {
+      const slot = document.createElement('div');
+      slot.className = `slot ${i === 0 ? 'active' : ''}`;
+      slot.innerHTML = `<span class="slot-key">${(i+1)%10}</span><div style="width:16px;height:16px;background:#${b.color.toString(16)}"></div>${b.name.slice(0,4)}`;
+      hotbarEl.appendChild(slot);
+    });
+
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const materialsCache = blockTypes.map(b => new THREE.MeshLambertMaterial({
+      color: b.color,
+      transparent: !!b.transparent,
+      opacity: b.opacity || 1.0
+    }));
+
+    // --- 2. Scene Setup ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x82b2e8);
+    scene.fog = new THREE.FogExp2(0x82b2e8, 0.015);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 200);
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xddeeff, 0.7));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.7);
+    sun.position.set(60, 100, 40);
+    scene.add(sun);
+
+    const wireframeBox = new THREE.LineSegments(
+      new THREE.EdgesGeometry(boxGeo),
+      new THREE.LineBasicMaterial({ color: 0x000000, linewidth: 2 })
+    );
+    wireframeBox.visible = false;
+    scene.add(wireframeBox);
+
+    // --- 3. LAAARGE World Generation ---
+    const WORLD_RADIUS = 24; // Expanded to 48x48 footprint!
+    const BASE_SURFACE_Y = 32;
+    const HEIGHT_LIMIT = 64; // Hard Limit
+    const blocks = [];
+
+    function addBlock(x, y, z, typeIndex) {
+      if (y > HEIGHT_LIMIT) return null;
+      const mesh = new THREE.Mesh(boxGeo, materialsCache[typeIndex]);
+      mesh.position.set(x, y, z);
+      mesh.userData = { typeIndex: typeIndex };
+      scene.add(mesh);
+      blocks.push(mesh);
+      return mesh;
+    }
+
+    function removeBlock(object) {
+      if (blockTypes[object.userData.typeIndex].unbreakable) return;
+      scene.remove(object);
+      const index = blocks.indexOf(object);
+      if (index > -1) blocks.splice(index, 1);
+    }
+
+    function generateTree(x, y, z) {
+      for (let ty = 0; ty < 5; ty++) addBlock(x, y + ty, z, 4);
+      for (let lx = -2; lx <= 2; lx++) {
+        for (let lz = -2; lz <= 2; lz++) {
+          for (let ly = 3; ly <= 5; ly++) {
+            if (Math.abs(lx) === 2 && Math.abs(lz) === 2 && ly === 5) continue;
+            if (lx === 0 && lz === 0 && ly < 5) continue;
+            addBlock(x + lx, y + ly, z + lz, 5);
+          }
+        }
+      }
+    }
+
+    for (let x = -WORLD_RADIUS; x < WORLD_RADIUS; x++) {
+      for (let z = -WORLD_RADIUS; z < WORLD_RADIUS; z++) {
+        const relief = Math.floor(Math.sin(x * 0.15) * Math.cos(z * 0.15) * 3);
+        const groundY = BASE_SURFACE_Y + relief;
+
+        addBlock(x, 1, z, 3); // Bedrock
+        for (let y = 2; y <= groundY - 3; y++) addBlock(x, y, z, 2);
+        for (let y = groundY - 2; y < groundY; y++) addBlock(x, y, z, 1);
+        addBlock(x, groundY, z, 0);
+
+        if (Math.random() < 0.015 && Math.abs(x) < WORLD_RADIUS - 3 && Math.abs(z) < WORLD_RADIUS - 3) {
+          generateTree(x, groundY + 1, z);
+        }
+      }
+    }
+    document.getElementById('block-count').innerText = blocks.length;
+
+    // --- 4. Controls & Command Terminal System ---
+    const controls = new THREE.PointerLockControls(camera, document.body);
+    const blocker = document.getElementById('blocker');
+    const consoleBox = document.getElementById('console-box');
+    const cmdInput = document.getElementById('cmd-input');
+    const cmdFeedback = document.getElementById('cmd-feedback');
+
+    blocker.addEventListener('click', () => {
+      if (consoleBox.style.display !== 'block') controls.lock();
+    });
+    controls.addEventListener('lock', () => blocker.style.display = 'none');
+    controls.addEventListener('unlock', () => {
+      if (consoleBox.style.display !== 'block') blocker.style.display = 'flex';
+    });
+
+    const keys = {};
+    let isFlying = false;
+    let lastSpaceTime = 0;
+    const flyTag = document.getElementById('fly-tag');
+
+    function toggleFlight(state) {
+      isFlying = (state !== undefined) ? state : !isFlying;
+      velocityY = 0;
+      flyTag.style.display = isFlying ? 'inline' : 'none';
+    }
+
+    document.addEventListener('keydown', (e) => {
+      // Open Console
+      if ((e.code === 'Slash' || e.code === 'Enter') && controls.isLocked) {
+        e.preventDefault();
+        controls.unlock();
+        blocker.style.display = 'none';
+        consoleBox.style.display = 'block';
+        cmdInput.value = e.code === 'Slash' ? '/' : '';
+        cmdInput.focus();
+        return;
+      }
+
+      // Close Console on ESC
+      if (e.code === 'Escape' && consoleBox.style.display === 'block') {
+        consoleBox.style.display = 'none';
+        controls.lock();
+        return;
+      }
+
+      if (consoleBox.style.display === 'block') return; // Ignore keys if typing
+
+      keys[e.code] = true;
+
+      // Double-Tap Space for Flight
+      if (e.code === 'Space') {
+        const currentTime = performance.now();
+        if (currentTime - lastSpaceTime < 300) toggleFlight();
+        lastSpaceTime = currentTime;
+      }
+
+      // Hotbar selection
+      if (e.code.startsWith('Digit')) {
+        let num = parseInt(e.code.replace('Digit', ''));
+        selectedSlot = num === 0 ? 9 : num - 1;
+        document.querySelectorAll('.slot').forEach((el, idx) => {
+          el.className = `slot ${idx === selectedSlot ? 'active' : ''}`;
+        });
+      }
+    });
+
+    document.addEventListener('keyup', (e) => {
+      if (consoleBox.style.display !== 'block') keys[e.code] = false;
+    });
+
+    // Handle Commands Execution
+    cmdInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const text = cmdInput.value.trim();
+        cmdInput.value = '';
+        consoleBox.style.display = 'none';
+        controls.lock();
+
+        if (!text.startsWith('/')) return;
+        const parts = text.slice(1).split(' ');
+        const cmd = parts[0].toLowerCase();
+
+        if (cmd === 'fly') {
+          toggleFlight();
+          cmdFeedback.innerText = `Flight set to: ${isFlying}`;
+        } else if (cmd === 'tp') {
+          if (parts.length >= 4) {
+            const tx = parseFloat(parts[1]);
+            let ty = parseFloat(parts[2]);
+            const tz = parseFloat(parts[3]);
+            if (ty > HEIGHT_LIMIT) ty = HEIGHT_LIMIT; // Clamp TP height
+            camera.position.set(tx, ty, tz);
+            velocityY = 0;
+            cmdFeedback.innerText = `Teleported to ${tx}, ${ty}, ${tz}`;
+          } else {
+            cmdFeedback.innerText = "Usage: /tp <x> <y> <z>";
+          }
+        } else if (cmd === 'help') {
+          cmdFeedback.innerText = "Commands: /fly, /tp <x> <y> <z>, /clear";
+        } else {
+          cmdFeedback.innerText = `Unknown command: /${cmd}`;
+        }
+
+        setTimeout(() => cmdFeedback.innerText = '', 3000);
+      }
+    });
+
+    // --- 5. Interaction ---
+    const raycaster = new THREE.Raycaster();
+    const center = new THREE.Vector2(0, 0);
+
+    window.addEventListener('mousedown', (e) => {
+      if (!controls.isLocked) return;
+
+      raycaster.setFromCamera(center, camera);
+      const intersects = raycaster.intersectObjects(blocks);
+
+      if (intersects.length > 0 && intersects[0].distance < 6) {
+        const hit = intersects[0];
+        if (e.button === 0) {
+          removeBlock(hit.object);
+          document.getElementById('block-count').innerText = blocks.length;
+        } else if (e.button === 2) {
+          const placePos = hit.point.clone().add(hit.face.normal.clone().multiplyScalar(0.5)).floor().addScalar(0.5);
+          
+          if (placePos.y > HEIGHT_LIMIT) return; // Hard block limit
+
+          const p = camera.position;
+          if (Math.abs(placePos.x - p.x) > 0.6 || Math.abs(placePos.z - p.z) > 0.6 || (placePos.y - p.y < 0.2 && placePos.y - p.y > -1.8)) {
+            addBlock(placePos.x, placePos.y, placePos.z, selectedSlot);
+            document.getElementById('block-count').innerText = blocks.length;
+          }
+        }
+      }
+    });
+    window.addEventListener('contextmenu', e => e.preventDefault());
+
+    // --- 6. Physics Loop with HARD HEIGHT CLAMP ---
+    let velocityY = 0;
+    const gravity = -0.015;
+    let isGrounded = false;
+
+    function respawn() {
+      camera.position.set(0, BASE_SURFACE_Y + 5, 0);
+      velocityY = 0;
+      toggleFlight(false);
+    }
+    respawn();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      if (controls.isLocked) {
+        const moveSpeed = isFlying ? 0.16 : 0.09;
+        if (keys['KeyW']) controls.moveForward(moveSpeed);
+        if (keys['KeyS']) controls.moveForward(-moveSpeed);
+        if (keys['KeyA']) controls.moveRight(-moveSpeed);
+        if (keys['KeyD']) controls.moveRight(moveSpeed);
+
+        if (isFlying) {
+          // Flight Movement
+          if (keys['Space']) camera.position.y += 0.14;
+          if (keys['ShiftLeft'] || keys['ShiftRight']) camera.position.y -= 0.14;
+          velocityY = 0;
+        } else {
+          // Normal Jump & Gravity
+          if (keys['Space'] && isGrounded) {
+            velocityY = 0.23;
+            isGrounded = false;
+          }
+
+          velocityY += gravity;
+          camera.position.y += velocityY;
+
+          // Ground check
+          const downRay = new THREE.Raycaster(camera.position, new THREE.Vector3(0, -1, 0), 0, 1.6);
+          const hits = downRay.intersectObjects(blocks);
+          if (hits.length > 0) {
+            camera.position.y = hits[0].point.y + 1.6;
+            velocityY = 0;
+            isGrounded = true;
+          } else {
+            isGrounded = false;
+          }
+        }
+
+        // --- HARD HEIGHT LIMIT LOCK (BUG FIX) ---
+        if (camera.position.y > HEIGHT_LIMIT) {
+          camera.position.y = HEIGHT_LIMIT;
+          velocityY = 0;
+        }
+
+        // Void Auto-Respawn
+        if (camera.position.y < 0) respawn();
+
+        // UI Pos
+        document.getElementById('pos').innerText = 
+          `${Math.round(camera.position.x)}, ${Math.round(camera.position.y)}, ${Math.round(camera.position.z)}`;
+
+        // Outline Selection
+        raycaster.setFromCamera(center, camera);
+        const hoverHits = raycaster.intersectObjects(blocks);
+        if (hoverHits.length > 0 && hoverHits[0].distance < 6) {
+          wireframeBox.position.copy(hoverHits[0].object.position);
+          wireframeBox.visible = true;
+        } else {
+          wireframeBox.visible = false;
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
