@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>IRCraft - Beta v0.9.1</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body, html { width: 100%; height: 100%; overflow: hidden; font-family: monospace; }
+
+    #crosshair {
+      position: absolute; top: 50%; left: 50%;
+      width: 16px; height: 16px;
+      transform: translate(-50%, -50%);
+      pointer-events: none; z-index: 10;
+    }
+    #crosshair::before, #crosshair::after {
+      content: ''; position: absolute; background: white; opacity: 0.8;
+    }
+    #crosshair::before { top: 7px; left: 0; width: 16px; height: 2px; }
+    #crosshair::after { top: 0; left: 7px; width: 2px; height: 16px; }
+
+    #ui {
+      position: absolute; top: 15px; left: 15px;
+      color: #fff; background: rgba(0, 0, 0, 0.6);
+      padding: 12px; border-radius: 4px; font-size: 13px;
+      line-height: 1.5; pointer-events: none; z-index: 10;
+    }
+    #fly-tag {
+      color: #ffff55; font-weight: bold; display: none;
+    }
+
+    #msg {
+      position: absolute; top: 70px; left: 50%;
+      transform: translateX(-50%);
+      color: #ff5555; font-size: 16px; font-weight: bold;
+      display: none; pointer-events: none; text-shadow: 2px 2px #000;
+    }
+
+    /* Hotbar */
+    #hotbar {
+      position: absolute; bottom: 20px; left: 50%;
+      transform: translateX(-50%);
+      display: flex; gap: 4px; background: rgba(0,0,0,0.5);
+      padding: 5px; border-radius: 6px; z-index: 10;
+    }
+    .slot {
+      width: 44px; height: 44px; border: 2px solid #555;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      color: white; font-size: 10px; font-weight: bold; position: relative;
+    }
+    .slot.active { border-color: #ffffff; background: rgba(255,255,255,0.2); }
+    .slot-key { position: absolute; top: 2px; left: 4px; font-size: 9px; opacity: 0.6; }
+
+    #blocker {
+      position: absolute; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.6);
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      color: white; cursor: pointer; z-index: 20;
+    }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/PointerLockControls.js"></script>
+</head>
+<body>
+
+  <div id="crosshair"></div>
+  <div id="msg">Height Limit Reached! (Max 64)</div>
+  
+  <div id="ui">
+    <b>IRCraft Beta v0.9.1</b> <span id="fly-tag">[FLYING]</span><br>
+    Pos: <span id="pos">0, 0, 0</span> | Blocks: <span id="block-count">0</span><br>
+    Double Space: Toggle Fly | Shift: Fly Down<br>
+    L-Click: Destroy | R-Click: Place | 1-9, 0: Blocks
+  </div>
+
+  <div id="hotbar"></div>
+
+  <div id="blocker">
+    <h1 style="margin-bottom:10px;">IRCraft Beta v0.9.1</h1>
+    <p>Double-tap SPACE to Fly!</p>
+    <p style="margin-top:10px; color:#aaa;">Click Anywhere to Play</p>
+  </div>
+
+  <script>
+    // --- 1. Materials Registry ---
+    const blockTypes = [
+      { id: 1, name: 'Grass', color: 0x5b8c32 },
+      { id: 2, name: 'Dirt', color: 0x866043 },
+      { id: 3, name: 'Stone', color: 0x7a7a7a },
+      { id: 4, name: 'Bedrock', color: 0x222222, unbreakable: true },
+      { id: 5, name: 'Wood', color: 0x6b4423 },
+      { id: 6, name: 'Leaves', color: 0x387324, transparent: true, opacity: 0.85 },
+      { id: 7, name: 'Planks', color: 0xb8945f },
+      { id: 8, name: 'Glass', color: 0xcee5e5, transparent: true, opacity: 0.4 },
+      { id: 9, name: 'Bricks', color: 0x9b4b3e },
+      { id: 10, name: 'Sand', color: 0xdbcc88 }
+    ];
+
+    let selectedSlot = 0;
+    const hotbarEl = document.getElementById('hotbar');
+    blockTypes.forEach((b, i) => {
+      const slot = document.createElement('div');
+      slot.className = `slot ${i === 0 ? 'active' : ''}`;
+      slot.innerHTML = `<span class="slot-key">${(i+1)%10}</span><div style="width:16px;height:16px;background:#${b.color.toString(16)}"></div>${b.name.slice(0,4)}`;
+      hotbarEl.appendChild(slot);
+    });
+
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const materialsCache = blockTypes.map(b => new THREE.MeshLambertMaterial({
+      color: b.color,
+      transparent: !!b.transparent,
+      opacity: b.opacity || 1.0
+    }));
+
+    // --- 2. Scene Setup ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x82b2e8);
+    scene.fog = new THREE.FogExp2(0x82b2e8, 0.025);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 120);
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xddeeff, 0.7));
+    const sun = new THREE.DirectionalLight(0xffffff, 0.6);
+    sun.position.set(40, 80, 20);
+    scene.add(sun);
+
+    const wireframeBox = new THREE.LineSegments(
+      new THREE.EdgesGeometry(boxGeo),
+      new THREE.LineBasicMaterial({ color: 0x000000, linewidth: 2 })
+    );
+    wireframeBox.visible = false;
+    scene.add(wireframeBox);
+
+    // --- 3. World Generation ---
+    const WORLD_RADIUS = 12;
+    const BASE_SURFACE_Y = 32;
+    const HEIGHT_LIMIT = 64;
+    const blocks = [];
+
+    function addBlock(x, y, z, typeIndex) {
+      if (y > HEIGHT_LIMIT) return null;
+      const mesh = new THREE.Mesh(boxGeo, materialsCache[typeIndex]);
+      mesh.position.set(x, y, z);
+      mesh.userData = { typeIndex: typeIndex };
+      scene.add(mesh);
+      blocks.push(mesh);
+      return mesh;
+    }
+
+    function removeBlock(object) {
+      if (blockTypes[object.userData.typeIndex].unbreakable) return;
+      scene.remove(object);
+      const index = blocks.indexOf(object);
+      if (index > -1) blocks.splice(index, 1);
+    }
+
+    function generateTree(x, y, z) {
+      for (let ty = 0; ty < 4; ty++) addBlock(x, y + ty, z, 4);
+      for (let lx = -2; lx <= 2; lx++) {
+        for (let lz = -2; lz <= 2; lz++) {
+          for (let ly = 2; ly <= 4; ly++) {
+            if (Math.abs(lx) === 2 && Math.abs(lz) === 2 && ly === 4) continue;
+            if (lx === 0 && lz === 0 && ly < 4) continue;
+            addBlock(x + lx, y + ly, z + lz, 5);
+          }
+        }
+      }
+    }
+
+    for (let x = -WORLD_RADIUS; x < WORLD_RADIUS; x++) {
+      for (let z = -WORLD_RADIUS; z < WORLD_RADIUS; z++) {
+        const relief = Math.floor(Math.sin(x * 0.3) * Math.cos(z * 0.3) * 2);
+        const groundY = BASE_SURFACE_Y + relief;
+
+        addBlock(x, 1, z, 3); // Bedrock
+        for (let y = 2; y <= groundY - 3; y++) addBlock(x, y, z, 2);
+        for (let y = groundY - 2; y < groundY; y++) addBlock(x, y, z, 1);
+        addBlock(x, groundY, z, 0);
+
+        if (Math.random() < 0.02 && Math.abs(x) < WORLD_RADIUS - 3 && Math.abs(z) < WORLD_RADIUS - 3) {
+          generateTree(x, groundY + 1, z);
+        }
+      }
+    }
+    document.getElementById('block-count').innerText = blocks.length;
+
+    // --- 4. Controls & Double Tap Space for Flying ---
+    const controls = new THREE.PointerLockControls(camera, document.body);
+    const blocker = document.getElementById('blocker');
+
+    blocker.addEventListener('click', () => controls.lock());
+    controls.addEventListener('lock', () => blocker.style.display = 'none');
+    controls.addEventListener('unlock', () => blocker.style.display = 'flex');
+
+    const keys = {};
+    let isFlying = false;
+    let lastSpaceTime = 0;
+    const flyTag = document.getElementById('fly-tag');
+
+    document.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+
+      // Double-Tap Space detection
+      if (e.code === 'Space') {
+        const currentTime = performance.now();
+        if (currentTime - lastSpaceTime < 300) {
+          isFlying = !isFlying;
+          velocityY = 0;
+          flyTag.style.display = isFlying ? 'inline' : 'none';
+        }
+        lastSpaceTime = currentTime;
+      }
+
+      // Hotbar selection
+      if (e.code.startsWith('Digit')) {
+        let num = parseInt(e.code.replace('Digit', ''));
+        selectedSlot = num === 0 ? 9 : num - 1;
+        document.querySelectorAll('.slot').forEach((el, idx) => {
+          el.className = `slot ${idx === selectedSlot ? 'active' : ''}`;
+        });
+      }
+    });
+
+    document.addEventListener('keyup', (e) => keys[e.code] = false);
+
+    // --- 5. Interaction ---
+    const raycaster = new THREE.Raycaster();
+    const center = new THREE.Vector2(0, 0);
+    const msgEl = document.getElementById('msg');
+
+    function showHeightLimitWarning() {
+      msgEl.style.display = 'block';
+      setTimeout(() => msgEl.style.display = 'none', 1500);
+    }
+
+    window.addEventListener('mousedown', (e) => {
+      if (!controls.isLocked) return;
+
+      raycaster.setFromCamera(center, camera);
+      const intersects = raycaster.intersectObjects(blocks);
+
+      if (intersects.length > 0 && intersects[0].distance < 6) {
+        const hit = intersects[0];
+        if (e.button === 0) {
+          removeBlock(hit.object);
+          document.getElementById('block-count').innerText = blocks.length;
+        } else if (e.button === 2) {
+          const placePos = hit.point.clone().add(hit.face.normal.clone().multiplyScalar(0.5)).floor().addScalar(0.5);
+          
+          if (placePos.y > HEIGHT_LIMIT) {
+            showHeightLimitWarning();
+            return;
+          }
+
+          const p = camera.position;
+          if (Math.abs(placePos.x - p.x) > 0.6 || Math.abs(placePos.z - p.z) > 0.6 || (placePos.y - p.y < 0.2 && placePos.y - p.y > -1.8)) {
+            addBlock(placePos.x, placePos.y, placePos.z, selectedSlot);
+            document.getElementById('block-count').innerText = blocks.length;
+          }
+        }
+      }
+    });
+    window.addEventListener('contextmenu', e => e.preventDefault());
+
+    // --- 6. Physics / Fly Loop ---
+    let velocityY = 0;
+    const gravity = -0.015;
+    let isGrounded = false;
+
+    function respawn() {
+      camera.position.set(0, BASE_SURFACE_Y + 5, 0);
+      velocityY = 0;
+      isFlying = false;
+      flyTag.style.display = 'none';
+    }
+    respawn();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      if (controls.isLocked) {
+        const moveSpeed = isFlying ? 0.16 : 0.09;
+        if (keys['KeyW']) controls.moveForward(moveSpeed);
+        if (keys['KeyS']) controls.moveForward(-moveSpeed);
+        if (keys['KeyA']) controls.moveRight(-moveSpeed);
+        if (keys['KeyD']) controls.moveRight(moveSpeed);
+
+        if (isFlying) {
+          // Flight Movement
+          if (keys['Space']) camera.position.y += 0.12;
+          if (keys['ShiftLeft'] || keys['ShiftRight']) camera.position.y -= 0.12;
+          velocityY = 0;
+        } else {
+          // Normal Jump & Gravity
+          if (keys['Space'] && isGrounded) {
+            velocityY = 0.23;
+            isGrounded = false;
+          }
+
+          velocityY += gravity;
+          camera.position.y += velocityY;
+
+          // Ground check
+          const downRay = new THREE.Raycaster(camera.position, new THREE.Vector3(0, -1, 0), 0, 1.6);
+          const hits = downRay.intersectObjects(blocks);
+          if (hits.length > 0) {
+            camera.position.y = hits[0].point.y + 1.6;
+            velocityY = 0;
+            isGrounded = true;
+          } else {
+            isGrounded = false;
+          }
+        }
+
+        // Void Auto-Respawn
+        if (camera.position.y < 0) respawn();
+
+        // UI
+        document.getElementById('pos').innerText = 
+          `${Math.round(camera.position.x)}, ${Math.round(camera.position.y)}, ${Math.round(camera.position.z)}`;
+
+        // Outline Selection
+        raycaster.setFromCamera(center, camera);
+        const hoverHits = raycaster.intersectObjects(blocks);
+        if (hoverHits.length > 0 && hoverHits[0].distance < 6) {
+          wireframeBox.position.copy(hoverHits[0].object.position);
+          wireframeBox.visible = true;
+        } else {
+          wireframeBox.visible = false;
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
