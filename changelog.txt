@@ -2,6 +2,6 @@
 v0.8: Testing with a little finite world, no launcher, you can only break blocks, 3 layers
 v0.9: Still no launcher, finite world, but you can place blocks and there's 32 layers down in ground. Bedrock isn't breakable for preventing you fall into the infinite void. If you found a glitch that you fell into the void, report the bug. By the way, you will be respawned immediately.
 v0.9.1: Added flying ability
-v0.9.2: Fixed infinite flying
+v0.9.2: Fixed infinite flying, added cheat commands and ENLARGED the world(again)
 --Beta End--
 v1.0:
