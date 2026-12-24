@@ -1,6 +1,6 @@
 --Beta--
-v0.8: Testing with a little finite world, no launcher
-v0.9: 
+v0.8: Testing with a little finite world, no launcher, you can only break blocks, 3 layers
+v0.9: Still no launcher, finite world, but you can place blocks and there's 32 layers down in ground. Bedrock isn't breakable for preventing you fall into the infinite void. If you found a glitch that you fell into the void, report the bug. By the way, you will be respawned immediately.
 v0.9.1: 
 v0.9.2:
 --Beta End--
